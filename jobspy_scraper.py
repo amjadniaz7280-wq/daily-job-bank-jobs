@@ -11,12 +11,22 @@ the repo's raw URL - no server, no PC needed.
 
 Each entry in karachi_jobs.json has EXACTLY these keys:
     title, company, url, location, description, date_posted
+
+Hardening (2026-12-09):
+- fetch_description=True so Glassdoor descriptions are filled.
+- Per-board errors/warnings from JobSpy are logged (a dead board is visible).
+- Empty-overwrite guard: a zero-result scrape never replaces a previous
+  good file with [] - it keeps the old file and fails loudly instead.
 """
 
 import json
 import os
+import sys
 import time
 
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
 SEARCH_TERMS = [
     "inventory control",
     "warehouse supervisor",
@@ -39,15 +49,20 @@ OUTPUT_PATH = os.path.join(HERE, "karachi_jobs.json")
 OUTPUT_KEYS = ["title", "company", "url", "location", "description", "date_posted"]
 
 
+# ---------------------------------------------------------------------------
+# Normalisation / dedupe / writing (pure stdlib - also used by the self-test)
+# ---------------------------------------------------------------------------
 def clean_value(value):
     """Normalise one value for JSON: NaN/NaT/None -> None, dates -> ISO text."""
     if value is None:
         return None
+    # pandas NaT / NaN and float('nan') - all compare unequal to themselves
     try:
         if value != value:
             return None
     except Exception:
         pass
+    # datetime / date / pandas Timestamp -> ISO string
     if hasattr(value, "isoformat"):
         try:
             return value.isoformat()
@@ -96,6 +111,9 @@ def write_jobs(jobs, path=OUTPUT_PATH):
     return path
 
 
+# ---------------------------------------------------------------------------
+# Live scrape (JobSpy) - each site isolated so one 403/429 never kills the run
+# ---------------------------------------------------------------------------
 def scrape_all():
     from jobspy import scrape_jobs  # lazy import - module stays importable without it
 
@@ -103,6 +121,7 @@ def scrape_all():
     stats = {}
     for site in SITES:
         site_rows = []
+        site_notes = {}
         for term in SEARCH_TERMS:
             try:
                 jobs_df = scrape_jobs(
@@ -112,14 +131,25 @@ def scrape_all():
                     results_wanted=RESULTS_PER_CALL,
                     hours_old=HOURS_OLD,
                     country_indeed="Pakistan",
+                    fetch_description=True,
                 )
-                if jobs_df is not None and len(jobs_df) > 0:
-                    site_rows.extend(jobs_df.to_dict("records"))
+                if jobs_df is not None:
+                    # Per-board errors/warnings (e.g. LinkedIn 429, Indeed 403)
+                    for key in ("errors", "warnings"):
+                        vals = jobs_df.attrs.get(key)
+                        if vals:
+                            site_notes.setdefault(key, []).extend(
+                                vals if isinstance(vals, list) else [vals]
+                            )
+                    if len(jobs_df) > 0:
+                        site_rows.extend(jobs_df.to_dict("records"))
             except Exception as e:  # noqa: BLE001 - one term failing must not kill the run
                 print(f"[{site}] '{term}' failed: {e}")
             time.sleep(2)
         stats[site] = len(site_rows)
         print(f"[{site}] {len(site_rows)} rows")
+        for key, vals in site_notes.items():
+            print(f"[{site}] {key}: {vals}")
         all_rows.extend(site_rows)
     return all_rows, stats
 
@@ -132,6 +162,23 @@ def main():
         print(f"Scrape failed entirely ({e}); writing empty array.")
         jobs = []
         stats = {}
+    # Empty-overwrite guard: never replace a good file with an empty one.
+    # If the new run found nothing but the previous file had jobs, keep the
+    # previous file and fail loudly so the Actions run shows red.
+    prev_count = 0
+    if os.path.exists(OUTPUT_PATH):
+        try:
+            with open(OUTPUT_PATH, encoding="utf-8") as f:
+                prev = json.load(f)
+            prev_count = len(prev) if isinstance(prev, list) else 0
+        except Exception:
+            prev_count = 0
+    if len(jobs) == 0 and prev_count >= 10:
+        print(
+            f"GUARD: new scrape found 0 jobs but previous file had "
+            f"{prev_count} jobs - keeping the previous file. Failing loudly."
+        )
+        sys.exit(1)
     write_jobs(jobs)
     print(f"Wrote {len(jobs)} jobs to {OUTPUT_PATH} (per-site rows: {stats})")
 
