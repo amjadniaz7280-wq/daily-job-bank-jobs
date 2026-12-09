@@ -124,15 +124,20 @@ def scrape_all():
         site_notes = {}
         for term in SEARCH_TERMS:
             try:
-                jobs_df = scrape_jobs(
+                kwargs = dict(
                     site_name=site,
                     search_term=term,
                     location=LOCATION,
                     results_wanted=RESULTS_PER_CALL,
                     hours_old=HOURS_OLD,
-                    country_indeed="Pakistan",
                     fetch_description=True,
                 )
+                if site == "indeed":
+                    # country_indeed is Indeed-only. Glassdoor skips the
+                    # whole search when it is passed ("isn't supported"),
+                    # so it is only sent for Indeed.
+                    kwargs["country_indeed"] = "Pakistan"
+                jobs_df = scrape_jobs(**kwargs)
                 if jobs_df is not None:
                     # Per-board errors/warnings (e.g. LinkedIn 429, Indeed 403)
                     for key in ("errors", "warnings"):
