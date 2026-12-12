@@ -8,6 +8,26 @@ PAGES = ["https://www.mustakbil.com/jobs/pakistan/karachi/supply-chain",
          "https://www.mustakbil.com/jobs/pakistan/karachi"]
 RELEVANT = re.compile(r"inventory|warehouse|stock|store|supply chain|logistic|material|dispatch|distribution|scm|mis|procurement|import", re.I)
 JUNIOR = re.compile(r"\b(intern|trainee|fresher|graduate|entry[- ]level)\b", re.I)
+# --- Quality filter (2026-12-12): SK is 10+ yrs senior ---
+import datetime as _dt
+_JUNIOR = re.compile(r"\b(intern|internship|trainee|graduate|fresher|entry[- ]level)\b", re.I)
+_LOW = re.compile(r"\b(supervisor|assistant|officer)\b", re.I)
+_SENIOR = re.compile(r"\b(head|manager|senior|lead|chief|director|gm|general manager)\b", re.I)
+def _quality_ok(title, date_posted=""):
+    t = title or ""
+    if _JUNIOR.search(t):
+        return False
+    if _LOW.search(t) and not _SENIOR.search(t):
+        return False
+    d = str(date_posted or "")[:10]
+    try:
+        posted = _dt.date.fromisoformat(d)
+        if (_dt.date.today() - posted).days > 14:
+            return False
+    except Exception:
+        pass
+    return True
+
 
 def scrape(max_detail=15):
     jobs, seen = [], set()
@@ -53,7 +73,7 @@ def scrape(max_detail=15):
             time.sleep(1)
         except Exception:
             continue
-    return jobs
+    return [j for j in jobs if _quality_ok(j["title"], j["date_posted"])]
 
 if __name__ == "__main__":
     import json
