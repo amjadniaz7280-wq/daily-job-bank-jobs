@@ -8,12 +8,17 @@ Output schema matches karachi_jobs.json:
 import os
 import sys
 
+# 2 highest-value queries only (2026-12-12 audit): api.api.sh is slow
+# (30s timeouts x4 in run #21; 502 after ~153s in manual test), each query
+# costs 1 credit. 2 queries x 4 runs/day = ~240 credits/mo of 1000 free.
+# "supply chain manager" + "warehouse manager" cover SK's core; inventory/
+# head roles surface under these terms on Rozee search.
 QUERIES = [
     "supply chain manager",
     "warehouse manager",
-    "inventory manager",
-    "head of supply chain",
 ]
+TIMEOUT_S = 90  # per query; queries run in parallel so wall time ~90s,
+                # inside merge_jobs.py 120s per-source budget
 ENDPOINT = "https://api.api.sh/rozee/v1/search"
 
 
@@ -69,26 +74,38 @@ def scrape():
     except Exception as e:
         print("rozee: requests unavailable, skipping", e)
         return []
+    def _one(kw):
+        """One query, retry once ONLY on fast 5xx (retrying a 90s timeout
+        would blow the 120s merge budget and burn another credit)."""
+        for attempt in (1, 2):
+            try:
+                r = requests.get(
+                    ENDPOINT,
+                    params={"q": kw, "city": "karachi"},
+                    headers={"x-api-key": key, "Accept": "application/json"},
+                    timeout=TIMEOUT_S,
+                )
+                if r.status_code >= 500 and attempt == 1:
+                    print("rozee:", kw, "HTTP", r.status_code, "retrying once", flush=True)
+                    continue
+                if r.status_code != 200:
+                    print("rozee:", kw, "HTTP", r.status_code, r.text[:200], flush=True)
+                    return []
+                return [j for j in (_normalize(x) for x in _jobs_from(r.json())) if j]
+            except Exception as e:
+                print("rozee:", kw, "FAIL-OPEN", type(e).__name__, str(e)[:120], flush=True)
+                return []
+        return []
+
     jobs, seen = [], set()
-    for kw in QUERIES:
-        try:
-            r = requests.get(
-                ENDPOINT,
-                params={"q": kw, "city": "karachi"},
-                headers={"x-api-key": key, "Accept": "application/json"},
-                timeout=30,
-            )
-            if r.status_code != 200:
-                print("rozee:", kw, "HTTP", r.status_code)
-                continue
-            for raw in _jobs_from(r.json()):
-                job = _normalize(raw)
-                if job and job["url"] not in seen:
+    # Parallel: sequential 2x90s=180s would be killed by merge 120s budget.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(QUERIES)) as ex:
+        for batch in ex.map(_one, QUERIES):
+            for job in batch:
+                if job["url"] not in seen:
                     seen.add(job["url"])
                     jobs.append(job)
-        except Exception as e:
-            print("rozee:", kw, "FAIL-OPEN", e)
-            continue
     print("rozee: fetched", len(jobs))
     return jobs
 

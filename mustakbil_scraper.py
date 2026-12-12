@@ -73,7 +73,12 @@ def scrape(max_detail=15):
             time.sleep(1)
         except Exception:
             continue
-    return [j for j in jobs if _quality_ok(j["title"], j["date_posted"])]
+    kept, dropped = [], []
+    for j in jobs:
+        (kept if _quality_ok(j["title"], j["date_posted"]) else dropped).append(j)
+    print("mustakbil: pre-filter", len(jobs), "kept", len(kept),
+          "dropped", [(j["title"], j["date_posted"]) for j in dropped], flush=True)
+    return kept
 
 if __name__ == "__main__":
     import json
