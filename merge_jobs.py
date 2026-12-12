@@ -1,4 +1,6 @@
-"""Fail-open merge: JobSpy karachi_jobs.json + Mustakbil + ATS (+iwork4sindh if unblocked).
+"""Fail-open merge: JobSpy karachi_jobs.json + Mustakbil + ATS + Rozee API
++ Jooble API (+iwork4sindh if unblocked). API sources skip silently when
+their env keys (ROZEE_API_KEY / JOOBLE_API_KEY) are missing.
 Dedupe by normalized URL (tracking stripped) / LinkedIn job ID. Never empties file."""
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,7 +26,7 @@ def main():
     existing = load("karachi_jobs.json")
     seen = {norm_key(j.get("url")) for j in existing}
     added = 0
-    for name, mod in [("mustakbil", "mustakbil_scraper"), ("ats", "ats_monitor"), ("iwork4sindh", "iwork4sindh_scraper")]:
+    for name, mod in [("mustakbil", "mustakbil_scraper"), ("ats", "ats_monitor"), ("rozee", "rozee_api"), ("jooble", "jooble_api"), ("iwork4sindh", "iwork4sindh_scraper")]:
         try:
             jobs = __import__(mod).scrape()
         except Exception as e:
