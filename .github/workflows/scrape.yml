@@ -28,6 +28,9 @@ jobs:
       - name: Merge Mustakbil + ATS (fail-open)
         run: python merge_jobs.py
         continue-on-error: true
+        env:
+          ROZEE_API_KEY: ${{ secrets.ROZEE_API_KEY }}
+          JOOBLE_API_KEY: ${{ secrets.JOOBLE_API_KEY }}
 
       - name: Commit results if changed
         run: |
