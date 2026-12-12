@@ -25,6 +25,9 @@ jobs:
 
       - name: Run scraper
         run: python jobspy_scraper.py
+      - name: Merge Mustakbil + ATS (fail-open)
+          run: python merge_jobs.py
+          continue-on-error: true
 
       - name: Commit results if changed
         run: |
